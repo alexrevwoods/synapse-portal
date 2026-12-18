@@ -29,7 +29,9 @@ describe("portalAllowance", () => {
   it("scales capacity for active paid plans", () => {
     expect(portalAllowance({ plan: "core", status: "active" })).toBe(3);
     expect(portalAllowance({ plan: "pulse", status: "active" })).toBe(6);
-    expect(portalAllowance({ plan: "nexus", status: "active" })).toBe(12);
+    expect(portalAllowance({ plan: "nexus", status: "active" })).toBe(13);
+    expect(portalAllowance({ plan: "nexus", status: "trialing" })).toBe(13);
+    expect(portalAllowance({ plan: "nexus", status: "canceled" })).toBe(3);
   });
 });
 

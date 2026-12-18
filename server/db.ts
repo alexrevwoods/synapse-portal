@@ -1,3 +1,5 @@
+import { TRPCError } from "@trpc/server";
+import { assertPublicationAllowed, automaticDestinations, portalAllowance, publicDirectory } from "./portalFamily";
 import { and, asc, desc, eq, inArray, isNull, like, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import {
@@ -75,7 +77,7 @@ export async function getUserByOpenId(openId: string) {
 export async function getProfilesForUser(userId: number) {
   const db = await getDb();
   if (!db) return [];
-  return db.select().from(profiles).where(eq(profiles.ownerUserId, userId)).orderBy(asc(profiles.createdAt));
+  return db.select().from(profiles).where(eq(profiles.ownerUserId, userId)).orderBy(asc(profiles.createdAt), asc(profiles.id));
 }
 
 /** Returns the account-owned Portal graph used by the private My Space overview. */
@@ -131,13 +133,41 @@ export async function getOwnedProfile(userId: number, profileId: number) {
   return rows[0] ?? null;
 }
 
-export async function createProfileForUser(userId: number, input: { username: string; displayName: string; type: "personal" | "creator" | "business" | "organization" | "project"; bio?: string; location?: string }) {
+// All account-wide invariants use the same lock, including two simultaneous
+// requests for the last slot and main/secondary visibility changes.
+type AccountTransaction = Parameters<Parameters<NonNullable<Awaited<ReturnType<typeof getDb>>>["transaction"]>[0]>[0];
+async function lockPortalAccount(tx: AccountTransaction, userId: number) {
+  await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
+  return tx.select({ id: profiles.id, isPublished: profiles.isPublished, username: profiles.username })
+    .from(profiles).where(eq(profiles.ownerUserId, userId))
+    .orderBy(asc(profiles.createdAt), asc(profiles.id)).for("update");
+}
+
+export async function createProfileForUser(userId: number, input: {
+  username: string; displayName: string; type: typeof profiles.$inferSelect.type;
+  bio?: string; location?: string; interests?: string[];
+}) {
   const db = await getDb();
   if (!db) throw new Error("Database is unavailable");
-  const result = await db.insert(profiles).values({ ownerUserId: userId, username: input.username, displayName: input.displayName, type: input.type, bio: input.bio || null, location: input.location || null });
-  const profileId = Number(result[0].insertId);
-  await db.insert(profileMembers).values({ profileId, userId, role: "owner" });
-  return getOwnedProfile(userId, profileId);
+  return db.transaction(async tx => {
+    const existing = await lockPortalAccount(tx, userId);
+    const [membership] = await tx.select().from(memberships).where(eq(memberships.userId, userId)).for("update");
+    const allowance = portalAllowance(membership);
+    if (existing.length >= allowance) {
+      throw new TRPCError({ code: "FORBIDDEN", message: `Your account currently includes up to ${allowance} Portals.` });
+    }
+    const result = await tx.insert(profiles).values({
+      ownerUserId: userId, username: input.username, displayName: input.displayName,
+      type: input.type, bio: input.bio || null, location: input.location || null,
+    });
+    const profileId = Number(result[0].insertId);
+    await tx.insert(profileMembers).values({ profileId, userId, role: "owner" });
+    const interests = Array.from(new Set(input.interests));
+    if (interests.length) await tx.insert(profileInterests).values(interests.map(interestKey => ({ profileId, interestKey })));
+    const [profile] = await tx.select().from(profiles).where(eq(profiles.id, profileId));
+    if (!profile) throw new Error("Failed to save Portal");
+    return profile;
+  });
 }
 
 export async function updateOwnedProfile(userId: number, profileId: number, input: { displayName?: string; bio?: string; location?: string; websiteUrl?: string; portalTheme?: string; avatarUrl?: string; brandLogoUrl?: string; brandPrimaryColor?: string; brandSecondaryColor?: string; mapAccentColor?: string; mapIcon?: string; mapAutoFocusNext?: boolean; signalWatermarkStrength?: "standard" | "strong" | "maximum"; customDomain?: string }) {
@@ -161,8 +191,13 @@ export async function updateOwnedPortalLayout(userId: number, positions: Array<{
 export async function setProfilePublished(userId: number, profileId: number, isPublished: boolean) {
   const db = await getDb();
   if (!db) throw new Error("Database is unavailable");
-  await db.update(profiles).set({ isPublished }).where(and(eq(profiles.id, profileId), eq(profiles.ownerUserId, userId)));
-  return getOwnedProfile(userId, profileId);
+  return db.transaction(async tx => {
+    const ordered = await lockPortalAccount(tx, userId);
+    assertPublicationAllowed(ordered, profileId, isPublished);
+    await tx.update(profiles).set({ isPublished }).where(and(eq(profiles.id, profileId), eq(profiles.ownerUserId, userId)));
+    const [profile] = await tx.select().from(profiles).where(eq(profiles.id, profileId));
+    return profile;
+  });
 }
 
 export async function getProfileBadgeState(userId: number, profileId: number) {
@@ -540,14 +575,17 @@ export async function getPublicPortalByUsername(username: string) {
   const plan = (membershipRows[0]?.plan || "core") as MembershipPlan;
   const selectedSkin = normalizeSkinId(profile.portalTheme);
   const resolvedSkin = canUseSkin(plan, selectedSkin) ? selectedSkin : "signal";
-  const [rawNodes, connections, recentSignals, badges, network, relationshipHistory] = await Promise.all([
+  const [rawNodes, connections, recentSignals, badges, network, relationshipHistory, family] = await Promise.all([
     db.select().from(profileNodes).where(and(eq(profileNodes.profileId, profile.id), eq(profileNodes.isPublic, true))).orderBy(asc(profileNodes.sortOrder)),
     db.select().from(nodeConnections).where(eq(nodeConnections.profileId, profile.id)),
     db.select().from(signals).where(and(eq(signals.profileId, profile.id), eq(signals.visibility, "public"))).orderBy(desc(signals.publishedAt)).limit(20),
     getPublicProfileBadges(profile),
     getPublicNetworkSummary(profile.id),
     getPublicRelationshipHistory(profile.id),
+    getProfilesForUser(profile.ownerUserId),
   ]);
+  const accountPortals = publicDirectory(family);
+  if (!accountPortals.some(p => p.id === profile.id) || !accountPortals.some(p => p.isMain)) return null;
   const enrichedNodes = (await enrichPortalNodes(rawNodes, true)).filter((node) => node.type !== "portal" || node.linkedPortal);
   const linkedPortalIds = Array.from(new Set(enrichedNodes.map((node) => node.linkedPortal?.id).filter((id): id is number => Boolean(id))));
   const [linkedNodes, linkedConnections] = linkedPortalIds.length
@@ -563,14 +601,19 @@ export async function getPublicPortalByUsername(username: string) {
   publicLinked.forEach((node) => linkedNodesByProfile.set(node.profileId, [...(linkedNodesByProfile.get(node.profileId) ?? []), node]));
   const linkedConnectionsByProfile = new Map<number, Array<typeof nodeConnections.$inferSelect>>();
   linkedConnections.filter(edge => visibleIds.has(edge.fromNodeId) && visibleIds.has(edge.toNodeId)).forEach((connection) => linkedConnectionsByProfile.set(connection.profileId, [...(linkedConnectionsByProfile.get(connection.profileId) ?? []), connection]));
-  const nodes = enrichedNodes.map((node) => {
+  const shortcuts = enrichedNodes.map((node) => {
     const linkedPortal = node.linkedPortal
       ? { ...node.linkedPortal, nodes: linkedNodesByProfile.get(node.linkedPortal.id) ?? [], connections: linkedConnectionsByProfile.get(node.linkedPortal.id) ?? [] }
       : null;
     return { ...node, linkedPortal };
   });
+  // A custom shortcut can change placement and relationship labels, never
+  // the platform's ownership disclosure. A hidden shortcut falls back to an
+  // automatically generated destination with no private Node data.
+  const nodes = [...shortcuts, ...automaticDestinations(profile.id, family, shortcuts)];
   const publicNodeIds = new Set(nodes.map((node) => node.id));
-  return { profile: { ...profile, portalTheme: resolvedSkin }, nodes, connections: connections.filter((connection) => publicNodeIds.has(connection.fromNodeId) && publicNodeIds.has(connection.toNodeId)), recentSignals, badges, network, relationshipHistory };
+  const { ownerUserId: _privateAccount, ...publicProfile } = profile;
+  return { profile: { ...publicProfile, portalTheme: resolvedSkin }, accountPortals, nodes, connections: connections.filter((connection) => publicNodeIds.has(connection.fromNodeId) && publicNodeIds.has(connection.toNodeId)), recentSignals, badges, network, relationshipHistory };
 }
 
 
@@ -634,8 +677,11 @@ export async function getPublicSignalByUsernameAndId(username: string, signalId:
     .innerJoin(profiles, eq(signals.profileId, profiles.id))
     .where(and(eq(profiles.username, username), eq(profiles.isPublished, true), eq(signals.id, signalId), eq(signals.visibility, "public")))
     .limit(1);
-  const enriched = await enrichSignals(rows);
-  return enriched[0] ?? null;
+  if (!rows.length) return null;
+  const [enriched, family] = await Promise.all([enrichSignals(rows), getProfilesForUser(rows[0].profile.ownerUserId)]);
+  const accountPortals = publicDirectory(family);
+  if (!accountPortals.some(p => p.isMain) || !accountPortals.some(p => p.id === rows[0].profile.id)) return null;
+  return { ...enriched[0], accountPortals };
 }
 
 /** Resolves a watermarked derivative only after a visitor acknowledges the Signal licence. */
@@ -1073,7 +1119,19 @@ export async function recordAnalyticsEvent(input: { profileId: number; nodeId?: 
   const [profile] = await db.select().from(profiles).where(and(eq(profiles.id, input.profileId), eq(profiles.isPublished, true))).limit(1);
   if (!profile) return null;
   if (input.eventType === "website_click" && !profile.websiteUrl) return null;
-  if (input.nodeId) {
+  if (input.nodeId && input.nodeId < 0) {
+    const target = -input.nodeId;
+    if (target === profile.id) return null;
+    const [peer] = await db.select({ id: profiles.id }).from(profiles).where(and(
+      eq(profiles.id, target), eq(profiles.ownerUserId, profile.ownerUserId), eq(profiles.isPublished, true)
+    )).limit(1);
+    if (!peer) return null;
+    const [shortcut] = await db.select({ id: profileNodes.id }).from(profileNodes).where(and(
+      eq(profileNodes.profileId, profile.id), eq(profileNodes.internalProfileId, target),
+      eq(profileNodes.type, "portal"), eq(profileNodes.isPublic, true)
+    )).limit(1);
+    if (shortcut) return null;
+  } else if (input.nodeId) {
     // Attribute only to the actual source identity, never a foreign/private Node.
     const [node] = await db.select().from(profileNodes).where(and(eq(profileNodes.id, input.nodeId), eq(profileNodes.profileId, input.profileId), eq(profileNodes.isPublic, true))).limit(1);
     if (!node) return null;
@@ -1124,7 +1182,17 @@ export async function getProfileAnalytics(userId: number, profileId: number, day
         db.select().from(signalComments).where(inArray(signalComments.signalId, signalIds)),
       ])
     : [[], []];
-  const summary = summarizeAnalytics(eventRows, nodeRows, days, now);
+  const family = await getProfilesForUser(userId);
+  const derived = automaticDestinations(profile.id, family, nodeRows);
+  const metricNodes = [...nodeRows, ...derived];
+  // Retain attribution when a creator later places a shortcut or hides a Portal.
+  const historical = new Set(eventRows.flatMap(e => e.nodeId && e.nodeId < 0 ? [-e.nodeId] : []));
+  for (const peer of family) {
+    if (!historical.has(peer.id) || derived.some(n => n.internalProfileId === peer.id)) continue;
+    const [previous] = automaticDestinations(profile.id, [{ ...peer, isPublished: true }], []);
+    if (previous) metricNodes.push({ ...previous, isPublic: false });
+  }
+  const summary = summarizeAnalytics(eventRows, metricNodes, days, now);
   const signalMetrics = profileSignals.map((signal) => ({
     id: signal.id,
     title: signal.seoTitle || signal.body.replace(/\s+/g, " ").trim().slice(0, 72) || "Image Signal",

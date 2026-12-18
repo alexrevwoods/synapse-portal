@@ -55,6 +55,17 @@ export const relation = (n: Destination) =>
     community: "Community",
     location: "Location",
   }[n.portalRelationshipType || "related"];
+// A custom relationship is descriptive text, never proof of ownership.
+export function portalAttribution(
+  region: Region | null | undefined,
+  node: Destination
+) {
+  const target = node.linkedPortal;
+  if (!target) return null;
+  const peer = region?.accountPortals.find(p => p.id === target.id);
+  const label = peer?.isMain ? "Main Portal" : peer ? "Same account" : "Portal";
+  return `${label} · @${target.username}`;
+}
 export const info = (n: Destination) =>
   destinationInfo(
     n.linkedPortal ? `/${n.linkedPortal.username}` : n.targetUrl,
@@ -337,7 +348,7 @@ export default function NetworkSurface({
               ),
             }}
           >
-            {preview.linkedPortal ? relation(preview) : info(preview).label}
+            {portalAttribution(region, preview) ?? info(preview).label}
           </div>
         )}
         {isOpen && (
@@ -368,12 +379,19 @@ export default function NetworkSurface({
             >
               <div className="nw-title">
                 <div>
-                  <small>
+                  <small className="nw-ownership">
                     {active?.linkedPortal
-                      ? relation(active)
+                      ? portalAttribution(region, active)
                       : active?.subtitle || current.label}
                   </small>
-                  <strong>{active?.title || profile.displayName}</strong>
+                  <strong>
+                    {active?.linkedPortal?.displayName ||
+                      active?.title ||
+                      profile.displayName}
+                  </strong>
+                  {active?.linkedPortal && active.id > 0 && (
+                    <small>Relationship: {relation(active)}</small>
+                  )}
                 </div>
                 <button
                   aria-label="Close map detail"

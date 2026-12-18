@@ -55,7 +55,14 @@ export const portalTrackInput = z
       .max(48)
       .regex(/^@?[a-zA-Z0-9_]+$/),
     eventType: z.enum(portalEventTypes),
-    nodeId: z.number().int().positive().optional(),
+    // Negative keys denote server-derived account links, not writable Nodes.
+    nodeId: z
+      .number()
+      .int()
+      .min(-2147483647)
+      .max(2147483647)
+      .refine(id => id !== 0)
+      .optional(),
     signalId: z.number().int().positive().optional(),
     // Accepted for older clients; new interactions never persist these identifiers.
     visitorId: z.string().trim().max(96).optional(),

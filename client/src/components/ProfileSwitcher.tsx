@@ -32,6 +32,7 @@ export default function ProfileSwitcher({
       </button>
     );
   const list = profiles.data ?? [];
+  const mainPortal = list[0];
   return (
     <div className="flex min-w-0 items-center gap-2">
       {list.length > 0 && (
@@ -42,6 +43,7 @@ export default function ProfileSwitcher({
           />
           <select
             aria-label="Active identity"
+            title={`@${mainPortal.username} is your permanent Main Portal. Other identities are automatically linked.`}
             value={
               list.some(profile => profile.id === activeProfileId)
                 ? activeProfileId
@@ -58,6 +60,7 @@ export default function ProfileSwitcher({
           >
             {list.map(profile => (
               <option key={profile.id} value={profile.id}>
+                {profile.id === mainPortal.id ? "Main Portal" : "Linked"} ·{" "}
                 {profile.displayName} · @{profile.username}
                 {profile.isPublished ? "" : " · Draft"}
               </option>
@@ -72,8 +75,14 @@ export default function ProfileSwitcher({
       {capacity.data?.canCreate && (
         <Link
           href={list.length ? "/onboarding?additional=1" : "/onboarding"}
-          aria-label="Create another Portal"
-          title="New identity"
+          aria-label={
+            list.length ? "Create a linked Portal" : "Create your Main Portal"
+          }
+          title={
+            list.length
+              ? "New identity · automatically linked to Main Portal"
+              : "Create your Main Portal for a public identity"
+          }
           className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-white/[.1] text-slate-300 transition hover:border-cyan-200/35 hover:text-cyan-100"
         >
           <Plus size={16} />

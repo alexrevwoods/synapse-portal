@@ -1,3 +1,4 @@
+import { AccountPortalDirectory } from "@/components/AccountPortalDirectory";
 import PortalShare from "@/components/PortalShare";
 import { useActiveProfile } from "@/components/active-profile";
 import { useEffect, useState } from "react";
@@ -453,7 +454,7 @@ export default function PublicPortal() {
                     title="Published Portal"
                   />
                 </div>
-                <p className="mt-1.5 text-sm font-medium text-slate-400">
+                <p className="mt-1.5 break-words text-sm font-medium text-slate-400">
                   @{profile.username} · {displayType(profile.type)}
                   {profile.location ? ` · ${profile.location}` : ""}
                 </p>
@@ -480,6 +481,11 @@ export default function PublicPortal() {
               )}
             </div>
           </div>
+          <AccountPortalDirectory
+            key={profile.id}
+            portals={portal.data.accountPortals}
+            current={profile.id}
+          />
           {profile.bio && (
             <p className="mt-3 max-w-2xl break-words text-sm leading-6 text-slate-300">
               {profile.bio}

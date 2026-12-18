@@ -83,13 +83,15 @@ export default function Onboarding() {
   const [activeProfile] = useActiveProfile(existingProfiles.data);
   const isBusy = submitting || createProfile.isPending || createNode.isPending;
   const hasExistingPortal = Boolean(existingProfiles.data?.length);
-  const isAdditionalPortal =
+  const mainPortal = existingProfiles.data?.[0];
+  const additionalRequested =
     new URLSearchParams(search).get("additional") === "1";
+  const isAdditionalPortal = hasExistingPortal && additionalRequested;
   const capacityReached = Boolean(capacity.data && !capacity.data.canCreate);
   const capacityLabel = capacity.data
     ? `${capacity.data.used} of ${capacity.data.allowance} Portals in use`
     : "Checking Portal capacity…";
-  const draftKey = `whoarewe-onboarding-${user?.id}-${isAdditionalPortal ? "additional" : "first"}`;
+  const draftKey = `whoarewe-onboarding-${user?.id}-${additionalRequested ? "additional" : "first"}`;
   useEffect(() => {
     if (!isAuthenticated) return;
     try {
@@ -213,6 +215,10 @@ export default function Onboarding() {
         ...(current ?? []),
         profile,
       ]);
+      void utils.portal.getPublic.invalidate();
+      void utils.account.overview.invalidate();
+      void utils.profile.networkOverview.invalidate();
+      void utils.relationships.network.invalidate();
       setActiveProfileId(profile.id);
       const positions = [
         [20, 27],
@@ -255,7 +261,7 @@ export default function Onboarding() {
     return (
       <NeuralAccessLogin
         nextPath={
-          isAdditionalPortal ? "/onboarding?additional=1" : "/onboarding"
+          additionalRequested ? "/onboarding?additional=1" : "/onboarding"
         }
         mode="create"
       />
@@ -295,8 +301,10 @@ export default function Onboarding() {
           </h1>
           <p className="mt-4 text-sm leading-6 text-slate-400">
             Open it to add destinations, publish Signals, and grow your
-            Connections—or create another Portal for a distinct part of your
-            world.
+            Connections—or create another Portal. @{mainPortal?.username} is
+            your permanent Main Portal. Additional Portals are automatically
+            linked to it; drafts stay private and published identities are
+            visibly associated with your Main Portal.
           </p>
           <div className="mt-5 space-y-2 text-left">
             {existingProfiles.data?.map(profile => (
@@ -310,6 +318,11 @@ export default function Onboarding() {
                   {profile.displayName}
                   <span className="ml-2 text-xs text-slate-400">
                     @{profile.username}
+                  </span>
+                  <span className="mt-1 block text-[10px] text-cyan-100">
+                    {profile.id === mainPortal?.id
+                      ? "Main Portal"
+                      : "Linked Portal"}
                   </span>
                 </span>
                 <ArrowRight size={15} />
@@ -351,9 +364,10 @@ export default function Onboarding() {
             Your Portal network is full for now.
           </h1>
           <p className="mt-4 text-sm leading-6 text-slate-400">
-            Early access includes up to {capacity.data?.allowance} Portals. Keep
-            shaping your existing identities and link them together from any
-            Portal Builder.
+            Your current access includes up to {capacity.data?.allowance}{" "}
+            Portals. Your identities are automatically linked to your permanent
+            Main Portal. Keep shaping them in the Builder; manual map shortcuts
+            and labels are optional additions.
           </p>
           <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:justify-center">
             <Link href="/account" className="primary-button">
@@ -383,8 +397,13 @@ export default function Onboarding() {
           </h1>
           <p className="mt-5 max-w-md text-sm leading-7 text-slate-400">
             {isAdditionalPortal
-              ? "This Portal can stand on its own, then become a connected destination in the larger map of your identities."
-              : "Your Portal can represent a person, business, creator, community, or project. It grows with your identity—one meaningful connection at a time."}
+              ? `This Portal is automatically linked to your permanent Main Portal, @${mainPortal?.username}. Draft Portals remain private. Once published, this identity is visibly associated with your Main Portal—not a separate account.`
+              : "Your first Portal is required for a public identity and becomes your permanent Main Portal. It can represent a person, business, creator, community, or project."}
+          </p>
+          <p className="mt-3 max-w-md text-xs leading-6 text-slate-500">
+            {isAdditionalPortal
+              ? "Publish your Main Portal first, then publish this one when ready. Manual map shortcuts and relationship labels are optional—not required to link your account identities."
+              : "Start with a private draft and publish when ready. Any additional Portals will automatically link to your Main Portal."}
           </p>
           <p className="mt-4 text-xs font-bold text-[#BFFF93]">
             {capacityLabel}
@@ -414,7 +433,7 @@ export default function Onboarding() {
             <div>
               <p className="text-[10px] font-extrabold uppercase tracking-[.14em] text-[#00D8FF]">
                 Step {step + 1} of 3 ·{" "}
-                {isAdditionalPortal ? "New identity" : "First Portal"}
+                {isAdditionalPortal ? "Linked Portal" : "Main Portal"}
               </p>
               <h2 className="font-display mt-2 text-2xl font-semibold tracking-[-.05em]">
                 {steps[step]}
@@ -655,8 +674,8 @@ export default function Onboarding() {
                 <span className="font-bold text-[#BFFF93]">
                   You&apos;re in control.
                 </span>{" "}
-                You can skip this for now and build out your map in the Portal
-                Builder instead.
+                Your Portal starts as a private draft. You can skip destinations
+                for now and publish saved work from the Builder when ready.
               </div>
             </div>
           )}

@@ -85,6 +85,7 @@ export default function Account() {
       </main>
     );
   const { profiles } = overview.data;
+  const mainPortal = profiles[0];
   const canCreatePortal = capacity.data?.canCreate ?? false;
   const updatePreference = (
     updates: Record<string, boolean | "off" | "daily" | "weekly">
@@ -197,8 +198,9 @@ export default function Account() {
             {capacity.data
               ? `${capacity.data.used} of ${capacity.data.allowance} Portals in use. `
               : ""}
-            Link your identities from a Portal Builder to form one navigable
-            map.
+            {mainPortal
+              ? `@${mainPortal.username} is your permanent Main Portal. Every additional Portal is automatically linked to it; drafts stay private and published identities are visibly associated with your Main Portal.`
+              : "Create your first Portal to establish your public identity. It becomes your permanent Main Portal; publish it before any additional Portals."}
           </p>
           <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {profiles.map(profile => (
@@ -230,6 +232,11 @@ export default function Account() {
                 <p className="mt-1 text-xs text-slate-500">
                   @{profile.username} ·{" "}
                   {profile.type === "organization" ? "Community" : profile.type}
+                </p>
+                <p className="mt-2 text-[11px] font-bold text-cyan-100">
+                  {profile.id === mainPortal?.id
+                    ? "Main Portal · permanent"
+                    : `Automatically linked to @${mainPortal?.username}`}
                 </p>
                 <div className="mt-5 flex gap-2">
                   <Link
@@ -269,8 +276,9 @@ export default function Account() {
                   Your Portal starts with who you are.
                 </p>
                 <p className="mt-1 text-xs leading-5 text-slate-600">
-                  Create a free Portal to claim your handle and add your first
-                  connections.
+                  Your first Portal is required for a public identity. Create
+                  your free Main Portal, claim your handle, and publish when
+                  ready.
                 </p>
               </div>
             )}
@@ -337,7 +345,10 @@ export default function Account() {
                   >
                     {profiles.map(profile => (
                       <option key={profile.id} value={profile.id}>
-                        {profile.displayName} · @{profile.username}
+                        {profile.displayName} · @{profile.username} ·{" "}
+                        {profile.id === mainPortal?.id
+                          ? "Main Portal"
+                          : "Linked"}
                       </option>
                     ))}
                   </select>

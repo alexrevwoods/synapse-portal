@@ -1,3 +1,5 @@
+import { MAX_ACCOUNT_PORTALS, portalAllowance } from "./portalFamily";
+export { portalAllowance } from "./portalFamily";
 import { isReservedHandle, reservedHandleMessage } from "../shared/portalPaths";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
@@ -75,17 +77,6 @@ export const safeDestination = z
 
 export function normalizeUsername(value: string) {
   return value.trim().replace(/^@/, "").toLowerCase();
-}
-
-/** During free early access, an Account can build a small connected Portal network. */
-export function portalAllowance(
-  membership?: {
-    plan: "core" | "pulse" | "nexus";
-    status: "free" | "trialing" | "active" | "canceled";
-  } | null
-) {
-  if (!membership || membership.status === "free") return 3;
-  return membership.plan === "core" ? 3 : membership.plan === "pulse" ? 6 : 12;
 }
 
 export const createProfileInput = z.object({
@@ -174,31 +165,19 @@ export const profileRouter = router({
     .input(createProfileInput)
     .mutation(async ({ ctx, input }) => {
       try {
-        const [membership, existingProfiles] = await Promise.all([
-          getAccountMembership(ctx.user.id),
-          getProfilesForUser(ctx.user.id),
-        ]);
-        const allowance = portalAllowance(membership);
-        if (existingProfiles.length >= allowance) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: `Your account currently includes up to ${allowance} Portals.`,
-          });
-        }
-        const { interests, ...profileInput } = input;
-        const profile = await createProfileForUser(ctx.user.id, profileInput);
-        if (!profile)
-          throw new TRPCError({
-            code: "INTERNAL_SERVER_ERROR",
-            message: "Profile could not be created",
-          });
-        await saveOwnedProfileInterests(ctx.user.id, profile.id, interests);
-        return profile;
+        return await createProfileForUser(ctx.user.id, input);
       } catch (error) {
         if (error instanceof TRPCError) throw error;
+        const failure = error as { code?: string; cause?: { code?: string } };
+        if ((failure.cause?.code ?? failure.code) === "ER_DUP_ENTRY") {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "That WhoAreWe handle is already taken",
+          });
+        }
         throw new TRPCError({
-          code: "CONFLICT",
-          message: "That WhoAreWe handle is already taken",
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Could not create your Portal. Please try again.",
         });
       }
     }),
@@ -265,7 +244,7 @@ export const profileRouter = router({
             })
           )
           .min(1)
-          .max(12),
+          .max(MAX_ACCOUNT_PORTALS),
       })
     )
     .mutation(async ({ ctx, input }) => {

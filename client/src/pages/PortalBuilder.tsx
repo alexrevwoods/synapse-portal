@@ -37,6 +37,7 @@ function BuilderNavigation({
   username,
   isPublished,
   isPublishing,
+  publishBlock,
   isAdmin,
   onPublish,
 }: {
@@ -44,6 +45,7 @@ function BuilderNavigation({
   username: string;
   isPublished: boolean;
   isPublishing: boolean;
+  publishBlock: string;
   isAdmin: boolean;
   onPublish: () => void;
 }) {
@@ -78,9 +80,10 @@ function BuilderNavigation({
             <ExternalLink size={14} /> Preview
           </Link>
           <button
-            disabled={isPublishing}
+            disabled={isPublishing || Boolean(publishBlock)}
+            title={publishBlock || undefined}
             onClick={onPublish}
-            className={`${isPublished ? "secondary-button" : "primary-button"} !px-3 !py-2.5 !text-xs`}
+            className={`${isPublished ? "secondary-button" : "primary-button"} !px-3 !py-2.5 !text-xs disabled:cursor-not-allowed disabled:opacity-50`}
           >
             {isPublishing
               ? "Updating…"
@@ -137,6 +140,10 @@ function BuilderWorkspace({
   const utils = trpc.useUtils();
   const refresh = () => {
     void utils.profile.builder.invalidate({ profileId });
+    void utils.portal.getPublic.invalidate();
+    void utils.account.overview.invalidate();
+    void utils.profile.networkOverview.invalidate();
+    void utils.relationships.network.invalidate();
   };
   const [focusNodeId, setFocusNodeId] = useState<number | null>(null);
   const [linkedPortalId, setLinkedPortalId] = useState("");
@@ -153,6 +160,8 @@ function BuilderWorkspace({
           : "Portal returned to draft mode"
       );
       refresh();
+      void utils.profile.my.invalidate();
+      void utils.profile.capacity.invalidate();
     },
     onError: e => toast.error(e.message),
   });
@@ -166,10 +175,29 @@ function BuilderWorkspace({
     },
     onError: e => setLinkError(e.message),
   });
+  const mainPortal = ownedPortals.data?.[0];
+  const isMainPortal = mainPortal?.id === profileId;
+  const otherPublished = (ownedPortals.data || []).filter(
+    portal => portal.id !== profileId && portal.isPublished
+  );
+  const publishBlock = ownedPortals.isError
+    ? "Couldn’t check your account’s publication status. Retry below."
+    : !mainPortal
+      ? "Checking your Main Portal…"
+      : !isMainPortal && !profile.isPublished && !mainPortal.isPublished
+        ? `Publish your Main Portal, @${mainPortal.username}, first.`
+        : isMainPortal && profile.isPublished && otherPublished.length > 0
+          ? "Unpublish your other published Portals before unpublishing your Main Portal."
+          : "";
   const linkable = (ownedPortals.data || []).filter(
     p => p.id !== profileId && !nodes.some(n => n.internalProfileId === p.id)
   );
   const publishPortal = () => {
+    if (publish.isPending) return;
+    if (publishBlock) {
+      toast.error(publishBlock);
+      return;
+    }
     if (
       profile.isPublished &&
       !window.confirm(
@@ -180,7 +208,7 @@ function BuilderWorkspace({
     if (
       !profile.isPublished &&
       !window.confirm(
-        "Publish the saved version of this Portal? Unfinished link, profile and map drafts are not included."
+        `Publish the saved version of this Portal? ${isMainPortal ? "This is your permanent Main Portal." : `This identity will be visibly associated with your Main Portal, @${mainPortal?.username}.`} Unfinished link, profile and map drafts are not included.`
       )
     )
       return;
@@ -193,6 +221,7 @@ function BuilderWorkspace({
         username={profile.username}
         isPublished={profile.isPublished}
         isPublishing={publish.isPending}
+        publishBlock={publishBlock}
         isAdmin={isAdmin}
         onPublish={publishPortal}
       />
@@ -207,7 +236,12 @@ function BuilderWorkspace({
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <span className="builder-live">
-              {profile.isPublished ? "● Published" : "Draft Portal"}
+              {mainPortal
+                ? isMainPortal
+                  ? "Main Portal · "
+                  : "Linked Portal · "
+                : ""}
+              {profile.isPublished ? "Published" : "Private draft"}
             </span>
             <ProfileSwitcher
               activeProfileId={profileId}
@@ -215,6 +249,44 @@ function BuilderWorkspace({
             />
           </div>
         </div>
+        <section
+          className="builder-panel"
+          aria-label="Account identity and publication guidance"
+        >
+          <p className="builder-note">
+            {mainPortal
+              ? isMainPortal
+                ? "Your first Portal is your permanent Main Portal. Publish it before additional Portals; it must stay published while any other account Portal is published."
+                : `Automatically linked to your permanent Main Portal, @${mainPortal.username}. Draft Portals remain private; published identities are visibly associated with your Main Portal.`
+              : "Your first Portal establishes your public identity and becomes your permanent Main Portal."}
+          </p>
+          {publishBlock && (
+            <p role="status" className="builder-note text-cyan-100">
+              {publishBlock}
+            </p>
+          )}
+          {ownedPortals.isError ? (
+            <button
+              className="secondary-button mt-3"
+              onClick={() => ownedPortals.refetch()}
+            >
+              Retry publication status
+            </button>
+          ) : mainPortal && !isMainPortal && !mainPortal.isPublished ? (
+            <Link
+              href={`/builder/${mainPortal.id}`}
+              className="secondary-button mt-3"
+            >
+              Open Main Portal to publish
+            </Link>
+          ) : isMainPortal &&
+            profile.isPublished &&
+            otherPublished.length > 0 ? (
+            <Link href="/account#portals" className="secondary-button mt-3">
+              Manage published Portals
+            </Link>
+          ) : null}
+        </section>
         <BuilderLinks
           accountId={accountId}
           profileId={profileId}
@@ -237,13 +309,15 @@ function BuilderWorkspace({
           onChange={refresh}
         />
         <details className="builder-settings">
-          <summary>Connect another identity</summary>
+          <summary>Optional Portal shortcuts & relationship labels</summary>
           <div className="builder-settings-body">
             <section className="builder-panel">
-              <h2>Keep your identities connected.</h2>
+              <h2>Add a manual map shortcut.</h2>
               <p className="builder-note">
-                A connected Portal keeps its own identity, settings and
-                destinations.
+                Account identities are already automatically linked to your Main
+                Portal. Add an optional destination on this Portal’s map, with a
+                relationship label. Hiding or removing the shortcut does not
+                remove the automatic account link; draft Portals stay private.
               </p>
               {linkable.length ? (
                 <form
@@ -277,7 +351,7 @@ function BuilderWorkspace({
                       </select>
                     </label>
                     <label>
-                      Relationship
+                      Shortcut relationship
                       <select
                         value={relationship}
                         onChange={e =>
@@ -311,13 +385,13 @@ function BuilderWorkspace({
                     className="secondary-button"
                   >
                     <Network size={15} />
-                    {linkPortal.isPending ? "Connecting…" : "Connect Portal"}
+                    {linkPortal.isPending ? "Adding…" : "Add Portal shortcut"}
                   </button>
                 </form>
               ) : (
                 <p className="builder-note">
-                  All your other Portals are already connected, or this is your
-                  first identity.{" "}
+                  All your other Portals already have shortcuts here, or this is
+                  your only Portal. Automatic account links need no setup.{" "}
                   <Link href="/account" className="text-cyan-200 underline">
                     Manage your identities
                   </Link>
@@ -367,15 +441,20 @@ function BuilderWorkspace({
                 {profile.isPublished
                   ? "Saved changes to visible links go live immediately. Hidden links stay private."
                   : "Save your links and map before publishing. Preview opens the saved version."}{" "}
-                Drafts stay on this device, separate for each identity.
+                Unpublished Portals remain private. Unsaved edits stay on this
+                device, separate for each identity.
               </p>
+              {publishBlock && (
+                <p role="status" className="builder-publish-note">
+                  {publishBlock}
+                </p>
+              )}
             </div>
             <button
               onClick={publishPortal}
-              disabled={publish.isPending}
-              className={
-                profile.isPublished ? "secondary-button" : "primary-button"
-              }
+              disabled={publish.isPending || Boolean(publishBlock)}
+              title={publishBlock || undefined}
+              className={`${profile.isPublished ? "secondary-button" : "primary-button"} disabled:cursor-not-allowed disabled:opacity-50`}
             >
               {publish.isPending
                 ? "Updating…"

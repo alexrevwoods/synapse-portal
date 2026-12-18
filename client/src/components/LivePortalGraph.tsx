@@ -26,6 +26,7 @@ import NetworkSurface, {
   CopyNode,
   info,
   relation,
+  portalAttribution,
   type Destination,
   type Region,
   type Track,
@@ -222,7 +223,9 @@ export default function LivePortalGraph({
         </i>
         <span>
           <b>{n.title}</b>
-          <small>{n.subtitle || d.label}</small>
+          <small>
+            {portalAttribution(region, n) ?? (n.subtitle || d.label)}
+          </small>
         </span>
         {d.href && <ArrowUpRight size={17} />}
       </>
@@ -383,7 +386,10 @@ export default function LivePortalGraph({
                   <Orbit size={20} />
                   <span>
                     {n.linkedPortal?.displayName}
-                    <small>{relation(n)}</small>
+                    <small className="nw-ownership">
+                      {portalAttribution(region, n)}
+                    </small>
+                    {n.id > 0 && <small>Relationship: {relation(n)}</small>}
                   </span>
                   <ChevronRight size={15} />
                 </button>

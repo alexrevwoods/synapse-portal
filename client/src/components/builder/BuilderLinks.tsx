@@ -157,8 +157,10 @@ function LinkForm({
             Destination
             {node?.internalProfileId ? (
               <p className="builder-note">
-                Connected to @{node.linkedPortal?.username || "your Portal"}.
-                The destination stays attached to that identity.
+                Manual shortcut to @
+                {node.linkedPortal?.username || "your Portal"}. Hiding or
+                deleting this shortcut does not remove the automatic account
+                link to your Main Portal. Draft Portals stay private.
               </p>
             ) : (
               <input
