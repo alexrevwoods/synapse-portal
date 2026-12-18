@@ -200,7 +200,7 @@ class SDKServer {
     cookieValue: string | undefined | null
   ): Promise<{ openId: string; appId: string; name: string } | null> {
     if (!cookieValue) {
-      console.warn("[Auth] Missing session cookie");
+
       return null;
     }
 
@@ -213,7 +213,7 @@ class SDKServer {
 
       if (
         !isNonEmptyString(openId) ||
-        !isNonEmptyString(appId) ||
+        !isNonEmptyString(appId) || appId !== ENV.appId ||
         !isNonEmptyString(name)
       ) {
         console.warn("[Auth] Session payload missing required fields");
@@ -293,6 +293,7 @@ class SDKServer {
     if (!user) {
       try {
         const userInfo = await this.getUserInfoWithJwt(sessionToken ?? "");
+        if(userInfo.openId!==session.openId) throw ForbiddenError("Identity mismatch");
         await db.upsertUser({
           openId: userInfo.openId,
           name: userInfo.name || null,
@@ -302,7 +303,7 @@ class SDKServer {
         });
         user = await db.getUserByOpenId(userInfo.openId);
       } catch (error) {
-        console.error("[Auth] Failed to sync user from OAuth:", error);
+        console.error("[Auth] Failed to sync user from OAuth");
         throw ForbiddenError("Failed to sync user info");
       }
     }
@@ -311,7 +312,7 @@ class SDKServer {
       throw ForbiddenError("User not found");
     }
 
-    await db.upsertUser({
+    if (!user.lastSignedIn || Date.now() - new Date(user.lastSignedIn).getTime() > 300000) await db.upsertUser({
       openId: user.openId,
       lastSignedIn: signedInAt,
     });

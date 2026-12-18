@@ -232,7 +232,7 @@ export async function getOwnedNode(userId: number, profileId: number, nodeId: nu
   return rows[0] ?? null;
 }
 
-export async function createOwnedNode(userId: number, input: { profileId: number; type: "identity" | "social" | "web" | "content" | "conversion" | "portal" | "event" | "product" | "booking" | "team"; title: string; subtitle?: string; description?: string; targetUrl?: string; positionX: number; positionY: number }) {
+export async function createOwnedNode(userId: number, input: { profileId: number; type: "identity" | "social" | "web" | "content" | "conversion" | "portal" | "event" | "product" | "booking" | "team"; title: string; subtitle?: string; description?: string; targetUrl?: string; isPublic?: boolean; positionX: number; positionY: number }) {
   const db = await getDb();
   if (!db) throw new Error("Database is unavailable");
   const profile = await getOwnedProfile(userId, input.profileId);
@@ -292,6 +292,16 @@ export async function updateOwnedNode(userId: number, input: { profileId: number
   const node = await getOwnedNode(userId, input.profileId, input.nodeId);
   if (!node) return null;
   const { profileId, nodeId, ...updates } = input;
+  // Connected Portal destinations are owned identity references, not arbitrary URLs.
+  if (node.internalProfileId) delete updates.targetUrl;
+  if (updates.targetUrl) {
+    let url: URL;
+    try { url = new URL(updates.targetUrl); } catch { throw new Error("Enter a valid destination URL"); }
+    if (/[\u0000-\u0020\u007f\\]/.test(updates.targetUrl) || !["https:", "http:", "mailto:", "tel:"].includes(url.protocol) || url.username || url.password ||
+      (["http:", "https:"].includes(url.protocol) ? !url.hostname : !url.pathname)) {
+      throw new Error("Use an http, https, mailto, or tel destination without embedded credentials");
+    }
+  }
   await db.update(profileNodes).set(updates).where(and(eq(profileNodes.id, nodeId), eq(profileNodes.profileId, profileId)));
   const rows = await db.select().from(profileNodes).where(eq(profileNodes.id, nodeId)).limit(1);
   return rows[0] ?? null;
@@ -547,9 +557,12 @@ export async function getPublicPortalByUsername(username: string) {
       ])
     : [[], []] as const;
   const linkedNodesByProfile = new Map<number, Array<typeof profileNodes.$inferSelect>>();
-  linkedNodes.forEach((node) => linkedNodesByProfile.set(node.profileId, [...(linkedNodesByProfile.get(node.profileId) ?? []), node]));
+  const publicLinked = (await enrichPortalNodes([...linkedNodes], true))
+    .filter(node => node.type !== "portal" || node.linkedPortal);
+  const visibleIds = new Set(publicLinked.map(node => node.id));
+  publicLinked.forEach((node) => linkedNodesByProfile.set(node.profileId, [...(linkedNodesByProfile.get(node.profileId) ?? []), node]));
   const linkedConnectionsByProfile = new Map<number, Array<typeof nodeConnections.$inferSelect>>();
-  linkedConnections.forEach((connection) => linkedConnectionsByProfile.set(connection.profileId, [...(linkedConnectionsByProfile.get(connection.profileId) ?? []), connection]));
+  linkedConnections.filter(edge => visibleIds.has(edge.fromNodeId) && visibleIds.has(edge.toNodeId)).forEach((connection) => linkedConnectionsByProfile.set(connection.profileId, [...(linkedConnectionsByProfile.get(connection.profileId) ?? []), connection]));
   const nodes = enrichedNodes.map((node) => {
     const linkedPortal = node.linkedPortal
       ? { ...node.linkedPortal, nodes: linkedNodesByProfile.get(node.linkedPortal.id) ?? [], connections: linkedConnectionsByProfile.get(node.linkedPortal.id) ?? [] }
@@ -1052,27 +1065,54 @@ export async function resolveReport(userId: number, reportId: number, status: "r
   return rows[0] ?? null;
 }
 
-export async function recordAnalyticsEvent(input: { profileId: number; nodeId?: number; signalId?: number; eventType: "portal_view" | "node_open" | "signal_view" | "signal_share" | "signal_download"; visitorId?: string; sessionId?: string }) {
+export async function recordAnalyticsEvent(input: { profileId: number; nodeId?: number; signalId?: number; eventType: import("./analytics-model").AnalyticsEventType; visitorId?: string; sessionId?: string }) {
   const db = await getDb();
   if (!db) return null;
+  const { anonymousEventTypes, validEventTargets } = await import("./analytics-model");
+  if (!validEventTargets(input)) return null;
+  const [profile] = await db.select().from(profiles).where(and(eq(profiles.id, input.profileId), eq(profiles.isPublished, true))).limit(1);
+  if (!profile) return null;
+  if (input.eventType === "website_click" && !profile.websiteUrl) return null;
+  if (input.nodeId) {
+    // Attribute only to the actual source identity, never a foreign/private Node.
+    const [node] = await db.select().from(profileNodes).where(and(eq(profileNodes.id, input.nodeId), eq(profileNodes.profileId, input.profileId), eq(profileNodes.isPublic, true))).limit(1);
+    if (!node) return null;
+    if (node.type === "portal" && !node.internalProfileId) return null;
+    if (node.internalProfileId) {
+      const [target] = await db.select({ id: profiles.id }).from(profiles).where(and(eq(profiles.id, node.internalProfileId), eq(profiles.isPublished, true))).limit(1);
+      if (!target) return null;
+    }
+    if (input.eventType === "region_focus" && (node.type !== "portal" || !node.internalProfileId)) return null;
+    if ((input.eventType === "node_click_map" || input.eventType === "node_click_list") && !node.targetUrl && !node.internalProfileId) return null;
+  }
+  if (input.signalId) {
+    const [signal] = await db.select().from(signals).where(and(eq(signals.id, input.signalId), eq(signals.profileId, input.profileId), eq(signals.visibility, "public"))).limit(1);
+    if (!signal || !signal.publishedAt || signal.publishedAt > new Date()) return null;
+  }
+  const anonymous = anonymousEventTypes.has(input.eventType);
   const result = await db.insert(analyticsEvents).values({
     profileId: input.profileId,
     nodeId: input.nodeId ?? null,
     signalId: input.signalId ?? null,
     eventType: input.eventType,
-    visitorId: input.visitorId ?? null,
-    sessionId: input.sessionId ?? null,
+    visitorId: anonymous ? null : input.visitorId ?? null,
+    sessionId: anonymous ? null : input.sessionId ?? null,
   });
   return Number(result[0].insertId);
 }
 
-export async function getProfileAnalytics(userId: number, profileId: number) {
+export async function getProfileAnalytics(userId: number, profileId: number, days: import("./analytics-model").AnalyticsDays = 30) {
   const db = await getDb();
   if (!db) return null;
   const profile = await getOwnedProfile(userId, profileId);
   if (!profile) return null;
+  const { summarizeAnalytics } = await import("./analytics-model");
+  const { gte, lte } = await import("drizzle-orm");
+  const now = new Date();
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  start.setUTCDate(start.getUTCDate() - days + 1);
   const [eventRows, profileSignals, relationships, nodeRows] = await Promise.all([
-    db.select().from(analyticsEvents).where(eq(analyticsEvents.profileId, profileId)).orderBy(desc(analyticsEvents.occurredAt)),
+    db.select().from(analyticsEvents).where(and(eq(analyticsEvents.profileId, profileId), gte(analyticsEvents.occurredAt, start), lte(analyticsEvents.occurredAt, now))).orderBy(desc(analyticsEvents.occurredAt)),
     db.select().from(signals).where(eq(signals.profileId, profileId)),
     db.select().from(profileRelationships).where(or(eq(profileRelationships.sourceProfileId, profileId), eq(profileRelationships.targetProfileId, profileId))),
     db.select().from(profileNodes).where(eq(profileNodes.profileId, profileId)),
@@ -1084,28 +1124,7 @@ export async function getProfileAnalytics(userId: number, profileId: number) {
         db.select().from(signalComments).where(inArray(signalComments.signalId, signalIds)),
       ])
     : [[], []];
-  const now = new Date();
-  const dayStart = new Date(now);
-  dayStart.setHours(0, 0, 0, 0);
-  const activity = Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(dayStart);
-    date.setDate(dayStart.getDate() - (6 - index));
-    const next = new Date(date);
-    next.setDate(date.getDate() + 1);
-    const events = eventRows.filter((event) => event.occurredAt >= date && event.occurredAt < next);
-    return {
-      label: new Intl.DateTimeFormat("en", { weekday: "short" }).format(date),
-      date: date.toISOString().slice(0, 10),
-      views: events.filter((event) => event.eventType === "portal_view").length,
-      nodeOpens: events.filter((event) => event.eventType === "node_open").length,
-      signalViews: events.filter((event) => event.eventType === "signal_view").length,
-    };
-  });
-  const nodeOpens = nodeRows.map((node) => ({
-    id: node.id,
-    title: node.title,
-    opens: eventRows.filter((event) => event.nodeId === node.id && event.eventType === "node_open").length,
-  })).sort((first, second) => second.opens - first.opens);
+  const summary = summarizeAnalytics(eventRows, nodeRows, days, now);
   const signalMetrics = profileSignals.map((signal) => ({
     id: signal.id,
     title: signal.seoTitle || signal.body.replace(/\s+/g, " ").trim().slice(0, 72) || "Image Signal",
@@ -1116,19 +1135,17 @@ export async function getProfileAnalytics(userId: number, profileId: number) {
   return {
     profile,
     overview: {
-      portalViews: eventRows.filter((event) => event.eventType === "portal_view").length,
-      nodeOpens: eventRows.filter((event) => event.eventType === "node_open").length,
-      signalViews: eventRows.filter((event) => event.eventType === "signal_view").length,
-      signalShares: eventRows.filter((event) => event.eventType === "signal_share").length,
-      protectedDownloads: eventRows.filter((event) => event.eventType === "signal_download").length,
+      ...summary.overview,
       signals: profileSignals.length,
-      reactions: reactionRows.length,
-      comments: commentRows.length,
+      reactions: reactionRows.filter(row => row.createdAt >= start && row.createdAt <= now).length,
+      comments: commentRows.filter(row => row.createdAt >= start && row.createdAt <= now).length,
       followers: relationships.filter((relationship) => relationship.type === "follow" && relationship.targetProfileId === profileId && relationship.status === "accepted").length,
       connections: relationships.filter((relationship) => relationship.type === "connection" && relationship.status === "accepted").length,
     },
-    activity,
-    nodeOpens,
+    period: summary.period,
+    activity: summary.activity,
+    nodeMetrics: summary.nodeMetrics,
+    nodeOpens: summary.nodeOpens,
     signalMetrics,
   };
 }

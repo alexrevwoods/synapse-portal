@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { nodeTypes, normalizeUsername, portalAllowance } from "./profile";
+import {
+  createProfileInput,
+  nodeTypes,
+  normalizeUsername,
+  portalAllowance,
+} from "./profile";
 
 describe("normalizeUsername", () => {
   it("normalizes a Profile handle for uniqueness and routing", () => {
@@ -9,7 +14,9 @@ describe("normalizeUsername", () => {
 
 describe("nodeTypes", () => {
   it("includes the richer public Portal categories", () => {
-    expect(nodeTypes).toEqual(expect.arrayContaining(["event", "product", "booking", "team"]));
+    expect(nodeTypes).toEqual(
+      expect.arrayContaining(["event", "product", "booking", "team"])
+    );
   });
 });
 
@@ -23,5 +30,23 @@ describe("portalAllowance", () => {
     expect(portalAllowance({ plan: "core", status: "active" })).toBe(3);
     expect(portalAllowance({ plan: "pulse", status: "active" })).toBe(6);
     expect(portalAllowance({ plan: "nexus", status: "active" })).toBe(12);
+  });
+});
+
+describe("Portal creation paths", () => {
+  const identity = { displayName: "My Studio", type: "creator" };
+  it.each(["DiScOvEr", "account", "feed", "join", "builder", "api", "social"])(
+    "rejects a conflicting public path %s",
+    username => {
+      expect(
+        createProfileInput.safeParse({ ...identity, username }).success
+      ).toBe(false);
+    }
+  );
+  it("accepts similar names that do not conflict with an app route", () => {
+    expect(
+      createProfileInput.parse({ ...identity, username: "Discover_Studio" })
+        .username
+    ).toBe("discover_studio");
   });
 });

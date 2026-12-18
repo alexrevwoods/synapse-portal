@@ -1,0 +1,80 @@
+{
+  "routes": [
+    {
+      "path": "/",
+      "title": "Home"
+    },
+    {
+      "path": "/account",
+      "title": "Account"
+    },
+    {
+      "path": "/access",
+      "title": "Access"
+    },
+    {
+      "path": "/discover",
+      "title": "Discover"
+    },
+    {
+      "path": "/discover/:interestKey",
+      "title": "Topic Discovery"
+    },
+    {
+      "path": "/feed",
+      "title": "Feed"
+    },
+    {
+      "path": "/skins",
+      "title": "Skin Studio"
+    },
+    {
+      "path": "/brand/:profileId",
+      "title": "Brand Studio"
+    },
+    {
+      "path": "/join",
+      "title": "Join"
+    },
+    {
+      "path": "/onboarding",
+      "title": "Onboarding"
+    },
+    {
+      "path": "/builder/:profileId",
+      "title": "Portal Builder"
+    },
+    {
+      "path": "/signals/:profileId",
+      "title": "Signals"
+    },
+    {
+      "path": "/network/:profileId",
+      "title": "Network"
+    },
+    {
+      "path": "/timeline/:profileId",
+      "title": "Timeline"
+    },
+    {
+      "path": "/notifications/:profileId",
+      "title": "Notifications"
+    },
+    {
+      "path": "/insights/:profileId",
+      "title": "Insights"
+    },
+    {
+      "path": "/moderation",
+      "title": "Moderation"
+    },
+    {
+      "path": "/:username/signals/:signalId",
+      "title": "Public Signal"
+    },
+    {
+      "path": "/:username",
+      "title": "Public Portal"
+    }
+  ]
+}

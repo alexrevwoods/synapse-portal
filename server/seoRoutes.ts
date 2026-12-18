@@ -1,11 +1,7 @@
 import type { Express, Request } from "express";
 import { getPublicSitemapEntries } from "./db";
 
-function originFor(req: Request) {
-  const forwarded = req.headers["x-forwarded-proto"];
-  const protocol = typeof forwarded === "string" ? forwarded.split(",")[0] : req.protocol || "https";
-  return `${protocol}://${req.get("host")}`;
-}
+import { publicOrigin as originFor } from "./publicOrigin";
 
 function xmlEscape(value: string) {
   return value.replace(/[<>&'\"]/g, (character) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" })[character] || character);

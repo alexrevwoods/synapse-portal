@@ -8,6 +8,14 @@ import App from "./App";
 import { startLogin } from "./const";
 import "./index.css";
 
+const { analytics, website } = window.wawConfig ?? {};
+if (analytics?.startsWith("https://") && website) {
+  const script = document.createElement("script");
+  script.src = `${analytics.replace(/\/$/, "")}/umami`;
+  script.dataset.websiteId = website;
+  script.async = true;
+  document.head.appendChild(script);
+}
 const queryClient = new QueryClient();
 const dehydratedState = (globalThis as typeof globalThis & { __WHOAREWE_DEHYDRATED_STATE__?: unknown }).__WHOAREWE_DEHYDRATED_STATE__;
 if (dehydratedState) hydrate(queryClient, dehydratedState);

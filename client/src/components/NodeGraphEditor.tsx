@@ -1,48 +1,581 @@
-import { type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Crosshair, GitFork, Link2, MapPin, Minus, Move, RotateCcw, Save, Trash2, WandSparkles, ZoomIn } from "lucide-react";
-import { toast } from "sonner";
+import { useEffect, useRef, useState } from "react";
+import {
+  Crosshair,
+  GitFork,
+  Link2,
+  Minus,
+  Move,
+  Plus,
+  RotateCcw,
+  Save,
+  WandSparkles,
+} from "lucide-react";
 import { trpc } from "@/lib/trpc";
+import {
+  arrangePositions,
+  type BuilderNode,
+  clamp,
+  draftKey,
+  mapPoint,
+} from "./builder/builderModel";
+import { useBuilderDraft } from "./builder/useBuilderDraft";
+import "./builder/builder.css";
 
-type Node = { id: number; type: "identity" | "social" | "web" | "content" | "conversion" | "portal" | "event" | "product" | "booking" | "team"; title: string; subtitle: string | null; description: string | null; targetUrl: string | null; internalProfileId: number | null; portalRelationshipType?: "related" | "brand" | "team" | "project" | "community" | "location" | null; portalRelationshipLabel?: string | null; positionX: number; positionY: number; accentColor: string | null; isPublic: boolean; linkedPortal?: { username: string; displayName: string; isPublished: boolean } | null; };
-type Connection = { id: number; fromNodeId: number; toNodeId: number; label: string | null };
-const clamp = (value: number, minimum: number, maximum: number) => Math.min(maximum, Math.max(minimum, Math.round(value)));
-const MIN_ZOOM = 0.45;
-const MAX_ZOOM = 1.2;
-const clampZoom = (value: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
-const portalRelationshipOptions = [["related", "Related identity"], ["brand", "Brand family"], ["team", "Team space"], ["project", "Project space"], ["community", "Community space"], ["location", "Location space"]] as const;
-
-export default function NodeGraphEditor({ profileId, nodes, connections, onChange }: { profileId: number; nodes: Node[]; connections: Connection[]; onChange: () => void }) {
-  const stageRef = useRef<HTMLDivElement>(null);
-  const [selectedId, setSelectedId] = useState<number | null>(nodes[0]?.id ?? null);
-  const [linkTargetId, setLinkTargetId] = useState("");
-  const [zoom, setZoom] = useState<number>(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [placementMode, setPlacementMode] = useState(false);
-  const touchGestureRef = useRef<{ distance: number; centerX: number; centerY: number; zoom: number; panX: number; panY: number } | null>(null);
-  const selected = useMemo(() => nodes.find((node) => node.id === selectedId) ?? null, [nodes, selectedId]);
-  const [draft, setDraft] = useState({ title: "", subtitle: "", description: "", targetUrl: "", positionX: 50, positionY: 50, accentColor: "#77e6fb", isPublic: true, portalRelationshipType: "related" as (typeof portalRelationshipOptions)[number][0], portalRelationshipLabel: "" });
-  useEffect(() => { if (!selected) { setSelectedId(nodes[0]?.id ?? null); return; } setDraft({ title: selected.title, subtitle: selected.subtitle || "", description: selected.description || "", targetUrl: selected.targetUrl || "", positionX: selected.positionX, positionY: selected.positionY, accentColor: selected.accentColor || "#77e6fb", isPublic: selected.isPublic, portalRelationshipType: selected.portalRelationshipType || "related", portalRelationshipLabel: selected.portalRelationshipLabel || "" }); }, [selectedId, selected, nodes]);
-  useEffect(() => { if (!selected) setPlacementMode(false); }, [selected]);
-
-  const updateNode = trpc.nodes.update.useMutation({ onSuccess: () => { toast.success("Node saved"); onChange(); }, onError: (error) => toast.error(error.message) });
-  const deleteNode = trpc.nodes.delete.useMutation({ onSuccess: () => { toast.success("Node removed"); setSelectedId(null); onChange(); }, onError: (error) => toast.error(error.message) });
-  const connectNodes = trpc.nodes.connect.useMutation({ onSuccess: () => { toast.success("Relationship added to the graph"); setLinkTargetId(""); onChange(); }, onError: (error) => toast.error(error.message) });
-  const arrangeNodes = trpc.nodes.arrange.useMutation({ onSuccess: () => { toast.success("Map arranged for easier exploration"); onChange(); }, onError: (error) => toast.error(error.message) });
-  const zoomPercent = Math.round(zoom * 100);
-  const save = () => { if (selected) updateNode.mutate({ profileId, nodeId: selected.id, ...draft, targetUrl: draft.targetUrl || "" }); };
-  const moveZoom = (direction: -1 | 1) => setZoom((current) => clampZoom(current + direction * 0.14));
-  const resetView = () => { setZoom(1); setPan({ x: 0, y: 0 }); };
-  const getPosition = (clientX: number, clientY: number) => { const bounds = stageRef.current?.getBoundingClientRect(); if (!bounds) return null; const sx = ((clientX - bounds.left) / bounds.width) * 100; const sy = ((clientY - bounds.top) / bounds.height) * 100; return { x: clamp(50 + (sx - 50 - pan.x) / zoom, 5, 95), y: clamp(50 + (sy - 50 - pan.y) / zoom, 8, 92) }; };
-  const placeSelected = (x: number, y: number) => { if (!selected) return; setDraft((current) => ({ ...current, positionX: x, positionY: y })); updateNode.mutate({ profileId, nodeId: selected.id, positionX: x, positionY: y }); };
-  const onPlaceMap = (event: ReactMouseEvent<HTMLDivElement>) => { if (!placementMode || !selected || (event.target as HTMLElement).closest("button,input,select,textarea")) return; const point = getPosition(event.clientX, event.clientY); if (point) { placeSelected(point.x, point.y); setPlacementMode(false); toast.success("Node placed on the map"); } };
-  const touchDistance = (event: ReactTouchEvent<HTMLDivElement>) => { const [first, second] = [event.touches[0], event.touches[1]]; return first && second ? Math.hypot(second.clientX - first.clientX, second.clientY - first.clientY) : 0; };
-  const touchCenter = (event: ReactTouchEvent<HTMLDivElement>) => { const [first, second] = [event.touches[0], event.touches[1]]; return first && second ? { x: (first.clientX + second.clientX) / 2, y: (first.clientY + second.clientY) / 2 } : null; };
-  const startTouchGesture = (event: ReactTouchEvent<HTMLDivElement>) => { if (event.touches.length !== 2) return; const center = touchCenter(event); if (!center) return; event.preventDefault(); touchGestureRef.current = { distance: touchDistance(event), centerX: center.x, centerY: center.y, zoom, panX: pan.x, panY: pan.y }; };
-  const moveTouchGesture = (event: ReactTouchEvent<HTMLDivElement>) => { const start = touchGestureRef.current; const bounds = stageRef.current?.getBoundingClientRect(); const center = touchCenter(event); if (!start || !bounds || !center || event.touches.length !== 2) return; event.preventDefault(); const distance = touchDistance(event); const nextZoom = clampZoom(start.zoom * (distance / start.distance)); setZoom(nextZoom); setPan({ x: Math.max(-45, Math.min(45, start.panX + ((center.x - start.centerX) / bounds.width) * 100)), y: Math.max(-42, Math.min(42, start.panY + ((center.y - start.centerY) / bounds.height) * 100)) }); };
-  const endTouchGesture = (event: ReactTouchEvent<HTMLDivElement>) => { if (event.touches.length < 2) touchGestureRef.current = null; };
-  const dragNode = (event: ReactPointerEvent<HTMLButtonElement>, node: Node) => { if (event.pointerType !== "mouse") return; event.preventDefault(); const onMove = (pointer: PointerEvent) => { const point = getPosition(pointer.clientX, pointer.clientY); if (point) { setSelectedId(node.id); setDraft((current) => ({ ...current, positionX: point.x, positionY: point.y })); } }; const onUp = (pointer: PointerEvent) => { const point = getPosition(pointer.clientX, pointer.clientY); if (point) updateNode.mutate({ profileId, nodeId: node.id, positionX: point.x, positionY: point.y }); window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", onUp); }; window.addEventListener("pointermove", onMove); window.addEventListener("pointerup", onUp, { once: true }); };
-  const tidyMap = () => { if (!nodes.length) return; const radius = nodes.length <= 4 ? 30 : nodes.length <= 8 ? 36 : 41; const positions = nodes.map((node, index) => { const angle = -Math.PI / 2 + (Math.PI * 2 * index) / nodes.length; return { nodeId: node.id, positionX: clamp(50 + Math.cos(angle) * radius, 5, 95), positionY: clamp(50 + Math.sin(angle) * radius * .72, 8, 92) }; }); arrangeNodes.mutate({ profileId, positions }); };
-  const connect = () => { if (selected && linkTargetId) connectNodes.mutate({ profileId, fromNodeId: selected.id, toNodeId: Number(linkTargetId) }); };
-
-  return <section id="graph-editor" className="rounded-2xl border border-white/[.09] bg-slate-950/30 p-4 sm:p-7"><div className="border-b border-white/[.08] pb-5"><span className="eyebrow">Graph Editor</span><h2 className="font-display mt-3 text-2xl font-semibold tracking-[-.05em] text-white">Place Nodes. Define relationships.</h2><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Select a Node and use <strong className="text-slate-300">Place on map</strong> for precise mobile placement. Pinch to zoom, use two fingers to pan, or tidy the map as the network grows.</p></div><div className="mt-5 flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-2 rounded-xl border border-white/[.08] bg-white/[.025] p-1"><button aria-label="Zoom out" disabled={zoom <= MIN_ZOOM} onClick={() => moveZoom(-1)} className="grid h-8 w-8 place-items-center rounded-lg text-slate-300 hover:bg-white/[.07] disabled:opacity-30"><Minus size={15} /></button><input aria-label="Map zoom" type="range" min="0" max="100" step="1" value={Math.round(((zoom - MIN_ZOOM) / (MAX_ZOOM - MIN_ZOOM)) * 100)} onChange={(event) => setZoom(MIN_ZOOM + (Number(event.target.value) / 100) * (MAX_ZOOM - MIN_ZOOM))} className="h-1 w-20 accent-cyan-200 sm:w-28" /><button aria-label="Zoom in" disabled={zoom >= MAX_ZOOM} onClick={() => moveZoom(1)} className="grid h-8 w-8 place-items-center rounded-lg text-slate-300 hover:bg-white/[.07] disabled:opacity-30"><ZoomIn size={15} /></button><span className="pr-2 text-[10px] font-extrabold tabular-nums text-slate-500">{zoomPercent}%</span></div><button onClick={resetView} className="secondary-button !px-2.5 !py-2 !text-[10px]" title="Reset map view"><RotateCcw size={14} /><span className="hidden sm:inline">Reset</span></button><button disabled={!nodes.length || arrangeNodes.isPending} onClick={tidyMap} className="secondary-button !px-3 !py-2 !text-[10px]"><WandSparkles size={14} /> {arrangeNodes.isPending ? "Arranging…" : "Tidy map"}</button></div><div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1fr)_19rem]"><div ref={stageRef} onClick={onPlaceMap} onTouchStart={startTouchGesture} onTouchMove={moveTouchGesture} onTouchEnd={endTouchGesture} className={`portal-stage graph-editor-stage !min-h-[390px] !rounded-xl ${placementMode ? "is-placement-mode" : ""}`}><span className="absolute left-4 top-4 z-20 rounded-full border border-white/10 bg-slate-950/65 px-2.5 py-1 text-[9px] font-extrabold uppercase tracking-[.14em] text-slate-400">{nodes.length} Nodes · {connections.length} relationships</span>{selected && <button type="button" onClick={() => setPlacementMode((active) => !active)} className={`${placementMode ? "primary-button" : "secondary-button"} absolute right-4 top-4 z-20 !px-2.5 !py-2 !text-[10px]`}><Crosshair size={13} /> {placementMode ? "Tap map" : "Place Node"}</button>}{placementMode && <div className="absolute inset-x-4 bottom-4 z-30 rounded-xl border border-cyan-200/35 bg-[#081828]/95 px-3 py-2.5 text-center text-[11px] font-bold text-cyan-100"><Crosshair className="mr-1.5 inline" size={14} /> Tap an open point to place <span className="text-white">{selected?.title}</span></div>}<div className="graph-editor-world" style={{ transform: `translate(${pan.x}%, ${pan.y}%) scale(${zoom})` }}><svg className="graph-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">{nodes.map((node) => <line key={`root-${node.id}`} x1="50" y1="50" x2={node.positionX} y2={node.positionY} />)}{connections.map((connection) => { const from = nodes.find((node) => node.id === connection.fromNodeId); const to = nodes.find((node) => node.id === connection.toNodeId); return from && to ? <line className="muted" key={connection.id} x1={from.positionX} y1={from.positionY} x2={to.positionX} y2={to.positionY} /> : null; })}</svg><span style={{ left: "50%", top: "50%" } as CSSProperties} className="portal-node portal-node--root pointer-events-none"><span className="portal-node__icon">YOU</span><span className="portal-node__copy"><span className="portal-node__label">Profile root</span><span className="portal-node__kind">Identity</span></span></span>{nodes.map((node) => <button key={node.id} type="button" onClick={() => setSelectedId(node.id)} onPointerDown={(event) => dragNode(event, node)} style={{ left: `${node.positionX}%`, top: `${node.positionY}%`, borderColor: node.accentColor || undefined, boxShadow: node.accentColor ? `0 0 24px ${node.accentColor}2b` : undefined } as CSSProperties} className={`portal-node ${selectedId === node.id ? "is-active" : ""}`}><span className="portal-node__icon"><MapPin size={15} /></span><span className="portal-node__copy"><span className="portal-node__label">{node.title}</span><span className="portal-node__kind">{node.subtitle || (node.type === "portal" ? "Portal" : node.type)}</span></span></button>)}</div></div><aside className="rounded-xl border border-white/[.09] bg-white/[.02] p-4">{!selected ? <div className="grid min-h-56 place-items-center text-center"><div><GitFork className="mx-auto text-slate-600" size={24} /><p className="mt-3 text-sm font-bold text-slate-300">Select a Node</p><p className="mt-1 text-xs leading-5 text-slate-600">Its placement and detail controls will appear here.</p></div></div> : <><div className="flex items-center justify-between"><p className="text-xs font-extrabold uppercase tracking-[.14em] text-cyan-100">Node inspector</p><span className="rounded-full border border-white/[.08] px-2 py-1 text-[9px] font-bold uppercase tracking-[.1em] text-slate-600">{selected.type === "portal" ? "Portal" : selected.type}</span></div><button onClick={() => setPlacementMode((active) => !active)} className={`${placementMode ? "primary-button" : "secondary-button"} mt-4 w-full !px-3 !py-2.5 !text-xs`}><Crosshair size={14} /> {placementMode ? "Tap map to place" : "Place on map"}</button><p className="mt-2 text-center text-[10px] leading-4 text-slate-600">Mobile: tap Place on map, then tap the exact map position. Desktop: drag directly.</p><div className="mt-4 space-y-3"><label className="block text-[10px] font-bold uppercase tracking-[.1em] text-slate-500">Title<input value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} className="mt-1.5 h-9 w-full rounded-lg border border-white/10 bg-slate-950/60 px-2.5 text-xs text-white outline-none focus:border-cyan-200/50" /></label><label className="block text-[10px] font-bold uppercase tracking-[.1em] text-slate-500">Subtitle<input value={draft.subtitle} onChange={(event) => setDraft({ ...draft, subtitle: event.target.value })} className="mt-1.5 h-9 w-full rounded-lg border border-white/10 bg-slate-950/60 px-2.5 text-xs text-white outline-none focus:border-cyan-200/50" /></label><label className="block text-[10px] font-bold uppercase tracking-[.1em] text-slate-500">Card context<textarea value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} rows={3} className="mt-1.5 w-full resize-none rounded-lg border border-white/10 bg-slate-950/60 px-2.5 py-2 text-xs leading-5 text-white outline-none focus:border-cyan-200/50" /></label><label className="block text-[10px] font-bold uppercase tracking-[.1em] text-slate-500">Destination URL<input value={draft.targetUrl} onChange={(event) => setDraft({ ...draft, targetUrl: event.target.value })} placeholder="https://…" className="mt-1.5 h-9 w-full rounded-lg border border-white/10 bg-slate-950/60 px-2.5 text-xs text-white outline-none placeholder:text-slate-600 focus:border-cyan-200/50" /></label>{selected.type === "portal" && <><label className="block text-[10px] font-bold uppercase tracking-[.1em] text-slate-500">Portal relationship<select value={draft.portalRelationshipType} onChange={(event) => setDraft({ ...draft, portalRelationshipType: event.target.value as (typeof portalRelationshipOptions)[number][0] })} className="mt-1.5 h-9 w-full rounded-lg border border-white/10 bg-slate-950/60 px-2.5 text-xs text-white outline-none">{portalRelationshipOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label className="block text-[10px] font-bold uppercase tracking-[.1em] text-slate-500">Custom link label<input value={draft.portalRelationshipLabel} maxLength={72} onChange={(event) => setDraft({ ...draft, portalRelationshipLabel: event.target.value })} placeholder="Optional label" className="mt-1.5 h-9 w-full rounded-lg border border-white/10 bg-slate-950/60 px-2.5 text-xs text-white outline-none placeholder:text-slate-600 focus:border-cyan-200/50" /></label></>}</div><div className="mt-4 grid grid-cols-2 gap-3"><label className="text-[10px] font-bold uppercase tracking-[.1em] text-slate-500">X position<input type="number" min="5" max="95" value={draft.positionX} onChange={(event) => setDraft({ ...draft, positionX: Number(event.target.value) })} className="mt-1.5 h-9 w-full rounded-lg border border-white/10 bg-slate-950/60 px-2.5 text-xs text-white outline-none" /></label><label className="text-[10px] font-bold uppercase tracking-[.1em] text-slate-500">Y position<input type="number" min="8" max="92" value={draft.positionY} onChange={(event) => setDraft({ ...draft, positionY: Number(event.target.value) })} className="mt-1.5 h-9 w-full rounded-lg border border-white/10 bg-slate-950/60 px-2.5 text-xs text-white outline-none" /></label></div><label className="mt-4 block text-[10px] font-bold uppercase tracking-[.1em] text-slate-500">Node accent<input type="color" value={draft.accentColor} onChange={(event) => setDraft({ ...draft, accentColor: event.target.value })} className="mt-1.5 h-9 w-full cursor-pointer rounded-lg border border-white/10 bg-slate-950/60 p-1" /></label><label className="mt-4 flex items-center gap-2 text-xs font-bold text-slate-300"><input checked={draft.isPublic} onChange={(event) => setDraft({ ...draft, isPublic: event.target.checked })} type="checkbox" className="accent-cyan-300" /> Public Node</label><button disabled={updateNode.isPending} onClick={save} className="secondary-button mt-4 w-full !px-3 !py-2.5 !text-xs"><Save size={14} /> {updateNode.isPending ? "Saving…" : "Save Node"}</button><div className="mt-5 border-t border-white/[.08] pt-4"><p className="text-[10px] font-extrabold uppercase tracking-[.12em] text-slate-500">Connect this Node</p><div className="mt-2 flex gap-2"><select value={linkTargetId} onChange={(event) => setLinkTargetId(event.target.value)} className="h-9 min-w-0 flex-1 rounded-lg border border-white/10 bg-slate-950/60 px-2 text-xs text-white outline-none"><option value="">Choose another Node</option>{nodes.filter((node) => node.id !== selected.id).map((node) => <option key={node.id} value={node.id}>{node.title}</option>)}</select><button disabled={!linkTargetId || connectNodes.isPending} onClick={connect} className="secondary-button !px-3 !py-2.5 !text-xs"><Link2 size={14} /></button></div></div><button onClick={() => { if (window.confirm(`Remove “${selected.title}” and its relationships?`)) deleteNode.mutate({ profileId, nodeId: selected.id }); }} className="mt-5 flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-rose-300/70 transition hover:bg-rose-400/10 hover:text-rose-200"><Trash2 size={14} /> Remove Node</button></>}</aside></div></section>;
+type Connection = {
+  id: number;
+  fromNodeId: number;
+  toNodeId: number;
+  label: string | null;
+};
+type Point = { x: number; y: number };
+type Layout = Record<string, { positionX: number; positionY: number }>;
+type Gesture = {
+  kind: "drag" | "pan" | "pinch";
+  start: Point;
+  pan: Point;
+  zoom: number;
+  nodeId?: number;
+  distance?: number;
+  moved: boolean;
+};
+export default function NodeGraphEditor({
+  accountId = 0,
+  profileId,
+  nodes,
+  connections,
+  onChange,
+  focusNodeId,
+}: {
+  accountId?: number;
+  profileId: number;
+  nodes: BuilderNode[];
+  connections: Connection[];
+  onChange: () => void;
+  focusNodeId?: number | null;
+}) {
+  const initial: Layout = Object.fromEntries(
+    nodes.map(n => [n.id, { positionX: n.positionX, positionY: n.positionY }])
+  );
+  const layout = useBuilderDraft(
+    draftKey(accountId, profileId, "layout"),
+    initial
+  );
+  const [selectedId, setSelectedId] = useState<number | null>(
+    nodes[0]?.id ?? null
+  );
+  const [active, setActive] = useState(false);
+  const [placement, setPlacement] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState<Point>({ x: 0, y: 0 });
+  const [target, setTarget] = useState("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const stage = useRef<HTMLDivElement>(null);
+  const pointers = useRef(new Map<number, Point>());
+  const gesture = useRef<Gesture | null>(null);
+  const arrange = trpc.nodes.arrange.useMutation();
+  const connect = trpc.nodes.connect.useMutation();
+  const selected = nodes.find(n => n.id === selectedId);
+  const live = nodes.map(n => ({
+    ...n,
+    ...(layout.value[n.id] || initial[n.id]),
+  }));
+  const liveSelected = live.find(n => n.id === selectedId);
+  useEffect(() => {
+    if (focusNodeId) setSelectedId(focusNodeId);
+  }, [focusNodeId]);
+  const move = (
+    id: number,
+    position: { positionX: number; positionY: number }
+  ) => {
+    layout.setValue(previous => ({ ...previous, [id]: position }));
+    setMessage("");
+    setError("");
+  };
+  const point = (p: Point) => {
+    const bounds = stage.current?.getBoundingClientRect();
+    return bounds ? mapPoint(p.x, p.y, bounds, zoom, pan) : null;
+  };
+  const begin = (e: React.PointerEvent<HTMLDivElement>) => {
+    const node = (e.target as HTMLElement).closest<HTMLElement>(
+      "[data-node-id]"
+    );
+    if (node) setSelectedId(Number(node.dataset.nodeId));
+    if (
+      !active ||
+      arrange.isPending ||
+      (e.pointerType === "mouse" && e.button !== 0)
+    )
+      return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const values = Array.from(pointers.current.values());
+    if (values.length === 2) {
+      const [a, b] = values;
+      gesture.current = {
+        kind: "pinch",
+        start: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+        distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+        pan,
+        zoom,
+        moved: true,
+      };
+    } else if (values.length === 1)
+      gesture.current = {
+        kind: node ? "drag" : "pan",
+        nodeId: node ? Number(node.dataset.nodeId) : undefined,
+        start: values[0],
+        pan,
+        zoom,
+        moved: false,
+      };
+  };
+  const moving = (e: React.PointerEvent<HTMLDivElement>) => {
+    const g = gesture.current,
+      bounds = stage.current?.getBoundingClientRect();
+    if (!g || !bounds || !pointers.current.has(e.pointerId)) return;
+    const p = { x: e.clientX, y: e.clientY };
+    pointers.current.set(e.pointerId, p);
+    if (Math.hypot(p.x - g.start.x, p.y - g.start.y) > 4) g.moved = true;
+    if (g.kind === "pinch") {
+      const [a, b] = Array.from(pointers.current.values());
+      if (!a || !b) return;
+      const nextZoom = clamp(
+        (g.zoom * Math.hypot(a.x - b.x, a.y - b.y)) / g.distance!,
+        0.45,
+        2
+      );
+      const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const anchor = {
+        x: ((g.start.x - bounds.left) / bounds.width) * 100 - 50,
+        y: ((g.start.y - bounds.top) / bounds.height) * 100 - 50,
+      };
+      setZoom(nextZoom);
+      setPan({
+        x: clamp(
+          anchor.x -
+            ((anchor.x - g.pan.x) * nextZoom) / g.zoom +
+            ((center.x - g.start.x) / bounds.width) * 100,
+          -90,
+          90
+        ),
+        y: clamp(
+          anchor.y -
+            ((anchor.y - g.pan.y) * nextZoom) / g.zoom +
+            ((center.y - g.start.y) / bounds.height) * 100,
+          -90,
+          90
+        ),
+      });
+    } else if (g.kind === "drag" && g.nodeId && g.moved) {
+      const position = point(p);
+      if (position) move(g.nodeId, position);
+    } else if (g.kind === "pan" && g.moved)
+      setPan({
+        x: clamp(g.pan.x + ((p.x - g.start.x) / bounds.width) * 100, -90, 90),
+        y: clamp(g.pan.y + ((p.y - g.start.y) / bounds.height) * 100, -90, 90),
+      });
+  };
+  const end = (e: React.PointerEvent<HTMLDivElement>) => {
+    const g = gesture.current;
+    if (
+      e.type !== "pointercancel" &&
+      placement &&
+      selectedId &&
+      g &&
+      !g.moved &&
+      g.kind === "pan"
+    ) {
+      const position = point({ x: e.clientX, y: e.clientY });
+      if (position) move(selectedId, position);
+      setPlacement(false);
+    }
+    pointers.current.delete(e.pointerId);
+    gesture.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId))
+      e.currentTarget.releasePointerCapture(e.pointerId);
+  };
+  const save = async () => {
+    const sent = layout.value;
+    setError("");
+    try {
+      await arrange.mutateAsync({
+        profileId,
+        positions: live.map(n => ({
+          nodeId: n.id,
+          positionX: n.positionX,
+          positionY: n.positionY,
+        })),
+      });
+      layout.markSaved(sent);
+      setMessage("Map saved. Your destinations are in place.");
+      onChange();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Map could not be saved. Your draft is safe here."
+      );
+    }
+  };
+  return (
+    <section id="graph-editor" className="builder-panel builder-graph">
+      <div className="builder-row">
+        <div>
+          <span className="eyebrow">The orbital map</span>
+          <h2>Give every link some space.</h2>
+          <p className="builder-note">
+            Arrange here; edit titles and destinations in the link list. Layout
+            changes stay in draft until saved.
+          </p>
+        </div>
+        <a className="secondary-button" href="#builder-links">
+          Edit links ↑
+        </a>
+      </div>
+      <div className="builder-map-tools">
+        <button
+          className={active ? "primary-button" : "secondary-button"}
+          aria-pressed={active}
+          onClick={() => {
+            setActive(!active);
+            setPlacement(false);
+            pointers.current.clear();
+            gesture.current = null;
+          }}
+        >
+          <Move size={16} />
+          {active ? "Done moving" : "Move & zoom"}
+        </button>
+        <div className="builder-zoom">
+          <button
+            className="builder-icon"
+            aria-label="Zoom out"
+            disabled={zoom <= 0.45}
+            onClick={() => setZoom(z => clamp(z - 0.15, 0.45, 2))}
+          >
+            <Minus size={17} />
+          </button>
+          <output aria-label="Zoom level">{Math.round(zoom * 100)}%</output>
+          <button
+            className="builder-icon"
+            aria-label="Zoom in"
+            disabled={zoom >= 2}
+            onClick={() => setZoom(z => clamp(z + 0.15, 0.45, 2))}
+          >
+            <Plus size={17} />
+          </button>
+        </div>
+        <button
+          className="secondary-button"
+          onClick={() => {
+            setZoom(1);
+            setPan({ x: 0, y: 0 });
+          }}
+        >
+          <Crosshair size={15} /> Fit map
+        </button>
+        <button
+          className="secondary-button"
+          disabled={!nodes.length || arrange.isPending}
+          onClick={() => {
+            layout.setValue(
+              Object.fromEntries(
+                arrangePositions(nodes.map(n => n.id)).map(p => [
+                  p.nodeId,
+                  { positionX: p.positionX, positionY: p.positionY },
+                ])
+              )
+            );
+            setZoom(1);
+            setPan({ x: 0, y: 0 });
+            setMessage(
+              "Auto-arrange preview ready. Save to keep it, or discard to undo."
+            );
+          }}
+        >
+          <WandSparkles size={15} /> Auto-arrange
+        </button>
+      </div>
+      <p id="builder-map-help" className="builder-note">
+        {placement
+          ? `Tap open space to place ${selected?.title}.`
+          : active
+            ? "Drag links with a finger or mouse. Drag empty space to pan; pinch to zoom. Choose Done moving to scroll the page."
+            : "Scroll freely. Choose Move & zoom to interact, or select a link and use the position fields. Arrow keys move a focused link; Shift moves farther."}
+      </p>
+      <div
+        ref={stage}
+        className={`portal-stage graph-editor-stage builder-map-stage ${active ? "is-editing" : ""}`}
+        style={{
+          touchAction: active ? "none" : "pan-y",
+          height: Math.max(400, Math.ceil(nodes.length / 3) * 125),
+        }}
+        onPointerDown={begin}
+        onPointerMove={moving}
+        onPointerUp={end}
+        onPointerCancel={end}
+        onLostPointerCapture={() => {
+          gesture.current = null;
+        }}
+        onKeyDown={e => {
+          if (e.key === "Escape") {
+            setActive(false);
+            setPlacement(false);
+            gesture.current = null;
+            pointers.current.clear();
+          }
+        }}
+        aria-describedby="builder-map-help"
+      >
+        <div
+          className="graph-editor-world is-manipulating"
+          style={{
+            transform: `translate(${pan.x}%, ${pan.y}%) scale(${zoom})`,
+          }}
+        >
+          <svg
+            className="graph-lines"
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            {live.map(n => (
+              <line
+                key={n.id}
+                x1="50"
+                y1="50"
+                x2={n.positionX}
+                y2={n.positionY}
+              />
+            ))}
+            {connections.map(c => {
+              const a = live.find(n => n.id === c.fromNodeId),
+                b = live.find(n => n.id === c.toNodeId);
+              return a && b ? (
+                <line
+                  key={`c${c.id}`}
+                  className="muted"
+                  x1={a.positionX}
+                  y1={a.positionY}
+                  x2={b.positionX}
+                  y2={b.positionY}
+                />
+              ) : null;
+            })}
+          </svg>
+          <span className="builder-map-root">
+            YOU<span>Identity</span>
+          </span>
+          {live.map(n => (
+            <button
+              key={n.id}
+              type="button"
+              data-node-id={n.id}
+              className={`builder-map-node ${selectedId === n.id ? "is-selected" : ""} ${!n.isPublic ? "is-hidden" : ""}`}
+              style={{
+                left: `${n.positionX}%`,
+                top: `${n.positionY}%`,
+                borderColor: n.accentColor || undefined,
+              }}
+              title={`${n.title}${n.isPublic ? "" : " (hidden)"}`}
+              aria-pressed={selectedId === n.id}
+              onClick={() => setSelectedId(n.id)}
+              onKeyDown={e => {
+                const delta = e.shiftKey ? 5 : 1;
+                const offsets: Record<string, [number, number]> = {
+                  ArrowLeft: [-delta, 0],
+                  ArrowRight: [delta, 0],
+                  ArrowUp: [0, -delta],
+                  ArrowDown: [0, delta],
+                };
+                const offset = offsets[e.key];
+                if (offset && !arrange.isPending) {
+                  e.preventDefault();
+                  setSelectedId(n.id);
+                  move(n.id, {
+                    positionX: clamp(n.positionX + offset[0], 5, 95),
+                    positionY: clamp(n.positionY + offset[1], 8, 92),
+                  });
+                }
+              }}
+            >
+              <span>{n.title}</span>
+              <small>{n.isPublic ? n.type : "Hidden"}</small>
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="builder-position-panel">
+        <label>
+          Select a link
+          <select
+            value={selected?.id || ""}
+            onChange={e => {
+              setSelectedId(Number(e.target.value));
+              setTarget("");
+            }}
+          >
+            <option value="" disabled>
+              Choose a link
+            </option>
+            {nodes.map(n => (
+              <option key={n.id} value={n.id}>
+                {n.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        {liveSelected && (
+          <>
+            <label>
+              X position
+              <input
+                type="number"
+                min={5}
+                max={95}
+                value={liveSelected.positionX}
+                disabled={arrange.isPending}
+                onChange={e =>
+                  move(liveSelected.id, {
+                    positionX: Math.round(clamp(Number(e.target.value), 5, 95)),
+                    positionY: liveSelected.positionY,
+                  })
+                }
+              />
+            </label>
+            <label>
+              Y position
+              <input
+                type="number"
+                min={8}
+                max={92}
+                value={liveSelected.positionY}
+                disabled={arrange.isPending}
+                onChange={e =>
+                  move(liveSelected.id, {
+                    positionX: liveSelected.positionX,
+                    positionY: Math.round(clamp(Number(e.target.value), 8, 92)),
+                  })
+                }
+              />
+            </label>
+            <button
+              className="secondary-button"
+              onClick={() => {
+                setActive(true);
+                setPlacement(!placement);
+              }}
+              aria-pressed={placement}
+            >
+              <Crosshair size={15} />
+              {placement ? "Cancel placement" : "Place on map"}
+            </button>
+          </>
+        )}
+      </div>
+      {selected && nodes.length > 1 && (
+        <details className="builder-advanced">
+          <summary>
+            <GitFork size={15} /> Connect {selected.title} to another link
+          </summary>
+          <div className="builder-map-tools">
+            <select
+              aria-label="Relationship destination"
+              value={target}
+              onChange={e => setTarget(e.target.value)}
+            >
+              <option value="">Choose another link</option>
+              {nodes
+                .filter(n => n.id !== selected.id)
+                .map(n => (
+                  <option key={n.id} value={n.id}>
+                    {n.title}
+                  </option>
+                ))}
+            </select>
+            <button
+              className="secondary-button"
+              disabled={
+                !target || connect.isPending || Number(target) === selected.id
+              }
+              onClick={async () => {
+                try {
+                  await connect.mutateAsync({
+                    profileId,
+                    fromNodeId: selected.id,
+                    toNodeId: Number(target),
+                  });
+                  setTarget("");
+                  setMessage("Relationship saved.");
+                  onChange();
+                } catch (err) {
+                  setError(
+                    err instanceof Error
+                      ? err.message
+                      : "Could not connect links."
+                  );
+                }
+              }}
+            >
+              <Link2 size={15} />
+              {connect.isPending ? "Connecting…" : "Connect links"}
+            </button>
+          </div>
+        </details>
+      )}
+      {error && (
+        <p role="alert" className="builder-error">
+          {error}
+        </p>
+      )}
+      <div className="builder-row builder-save-bar">
+        <p role="status" className="builder-note">
+          {arrange.isPending
+            ? "Saving map…"
+            : layout.storageError
+              ? "Device storage unavailable. Save before leaving."
+              : message ||
+                (layout.dirty
+                  ? `${layout.restored ? "Recovered map draft. " : ""}Unsaved layout · kept on this device.`
+                  : `${nodes.length} links · ${connections.length} relationships · Map saved`)}
+        </p>
+        <div className="builder-actions">
+          {layout.dirty && (
+            <button
+              className="secondary-button"
+              disabled={arrange.isPending}
+              onClick={() => {
+                if (window.confirm("Discard all unsaved layout changes?")) {
+                  layout.discard();
+                  setMessage("");
+                }
+              }}
+            >
+              <RotateCcw size={15} /> Discard
+            </button>
+          )}
+          <button
+            className="primary-button"
+            disabled={
+              !layout.dirty ||
+              !nodes.length ||
+              arrange.isPending ||
+              nodes.length > 100
+            }
+            onClick={save}
+          >
+            <Save size={15} />
+            {arrange.isPending ? "Saving…" : "Save map"}
+          </button>
+        </div>
+      </div>
+      {nodes.length > 100 && (
+        <p className="builder-note">
+          Maps with more than 100 links cannot be saved in one arrangement.
+        </p>
+      )}
+    </section>
+  );
 }

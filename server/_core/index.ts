@@ -32,6 +32,16 @@ async function findAvailablePort(startPort: number = 3000): Promise<number> {
 async function startServer() {
   const app = express();
   const server = createServer(app);
+  app.get("/api/health", (_req, res) => res.json({ ok: true }));
+  app.get("/api/platform/config.js", (_req, res) => {
+    const config = {
+      appId: process.env.MANUS_PROJECT_ID || process.env.VITE_APP_ID,
+      portal: process.env.MANUS_OAUTH_PORTAL_URL || process.env.VITE_OAUTH_PORTAL_URL,
+      analytics: process.env.MANUS_ANALYTICS_ENDPOINT || process.env.VITE_ANALYTICS_ENDPOINT,
+      website: process.env.MANUS_ANALYTICS_WEBSITE_ID || process.env.VITE_ANALYTICS_WEBSITE_ID,
+    };
+    res.type("application/javascript").set("Cache-Control", "no-store").send(`window.wawConfig=${JSON.stringify(config)};`);
+  });
   // Configure body parser with larger size limit for file uploads
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));

@@ -6,17 +6,13 @@ import path from "path";
 import { createServer as createViteServer } from "vite";
 import viteConfig from "../../vite.config";
 
-type RenderedPage = { html: string; state: unknown; head: { title: string; description: string; image: string; canonicalPath: string; type: "website" | "article"; robots: string; jsonLd?: Record<string, unknown> } };
+type RenderedPage = { status?: number; html: string; state: unknown; head: { title: string; description: string; image: string; canonicalPath: string; type: "website" | "article"; robots: string; jsonLd?: Record<string, unknown> } };
 type PublicRenderer = {
   loadPublicPage: (url: string) => Promise<RenderedPage>;
   renderHead: (head: { title: string; description: string; image: string; canonicalPath: string; type: "website" | "article"; robots: string; jsonLd?: Record<string, unknown> }, origin: string) => string;
 };
 
-function requestOrigin(req: Request) {
-  const forwarded = req.headers["x-forwarded-proto"];
-  const protocol = typeof forwarded === "string" ? forwarded.split(",")[0] : req.protocol || "https";
-  return `${protocol}://${req.get("host")}`;
-}
+import { publicOrigin as requestOrigin } from "../publicOrigin";
 
 function serializeState(value: unknown) {
   return JSON.stringify(value).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
@@ -24,16 +20,16 @@ function serializeState(value: unknown) {
 
 function fillPage(template: string, page: RenderedPage, renderer: PublicRenderer, req: Request) {
   return template
-    .replace("<!--whoarewe-head-->", renderer.renderHead(page.head, requestOrigin(req)))
-    .replace("<!--whoarewe-app-->", page.html)
-    .replace("<!--whoarewe-state-->", serializeState(page.state));
+    .replace("<!--whoarewe-head-->", () => renderer.renderHead(page.head, requestOrigin(req)))
+    .replace("<!--whoarewe-app-->", () => page.html)
+    .replace("<!--whoarewe-state-->", () => serializeState(page.state));
 }
 
 function pageCacheControl(page: RenderedPage) {
-  // Public SSR data is loaded without credentials. Internal routes remain
-  // private so account-specific shells cannot enter a shared cache.
+  // Revalidate mutable public pages so hidden links and unpublished Portals
+  // cannot linger in a fresh HTML cache. Never store private shells.
   return page.head.robots.startsWith("index,follow")
-    ? "public, max-age=300, s-maxage=900, stale-while-revalidate=3600"
+    ? "public, no-cache, must-revalidate"
     : "private, no-store";
 }
 
@@ -103,7 +99,7 @@ export async function setupVite(app: Express, server: Server) {
       template = await vite.transformIndexHtml(req.originalUrl, template);
       const renderer = await vite.ssrLoadModule("/src/entry-server.tsx") as PublicRenderer;
       const page = await renderer.loadPublicPage(req.originalUrl);
-      res.status(200).set({ "Content-Type": "text/html", "Cache-Control": "private, no-store" }).end(fillPage(template, page, renderer, req));
+      res.status(page.status ?? 200).set({ "Content-Type": "text/html", "Cache-Control": "private, no-store" }).end(fillPage(template, page, renderer, req));
     } catch (error) {
       vite.ssrFixStacktrace(error as Error);
       next(error);
@@ -122,7 +118,7 @@ export async function serveStatic(app: Express) {
     try {
       const template = await fs.promises.readFile(templatePath, "utf-8");
       const page = await renderer.loadPublicPage(req.originalUrl);
-      res.status(200).set({ "Content-Type": "text/html", "Cache-Control": pageCacheControl(page) }).end(fillPage(template, page, renderer, req));
+      res.status(page.status ?? 200).set({ "Content-Type": "text/html", "Cache-Control": pageCacheControl(page) }).end(fillPage(template, page, renderer, req));
     } catch (error) { next(error); }
   });
 }

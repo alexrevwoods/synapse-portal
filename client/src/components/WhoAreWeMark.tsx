@@ -1,4 +1,4 @@
-import { WHOAREWE_ASSETS, WHOAREWE_BRAND } from "@shared/brand";
+import { WHOAREWE_BRAND } from "@shared/brand";
 import { cn } from "@/lib/utils";
 
 type WhoAreWeMarkProps = {
@@ -9,13 +9,34 @@ type WhoAreWeMarkProps = {
   tagline?: boolean;
 };
 
-export default function WhoAreWeMark({ className, label = true, tagline = false }: WhoAreWeMarkProps) {
-  const source = tagline ? WHOAREWE_ASSETS.logoTaglineDark : label ? WHOAREWE_ASSETS.primaryLogoDark : WHOAREWE_ASSETS.iconSvg;
-  const alt = tagline ? `${WHOAREWE_BRAND.name} — ${WHOAREWE_BRAND.tagline}` : WHOAREWE_BRAND.name;
-
+export default function WhoAreWeMark({
+  className,
+  label = true,
+  tagline = false,
+}: WhoAreWeMarkProps) {
   return (
-    <span className={cn("whoarewe-mark", tagline && "whoarewe-mark--tagline", !label && "whoarewe-mark--icon", className)}>
-      <img src={source} alt={alt} className="whoarewe-mark__asset" />
+    <span className={cn("inline-flex shrink-0 items-center gap-2", className)}>
+      <img
+        src="/whoarewe.png"
+        alt={label ? "" : WHOAREWE_BRAND.name}
+        className="size-8 shrink-0"
+      />
+      {label && (
+        <span className="flex flex-col">
+          <span className="text-xl font-extrabold leading-tight tracking-[-.06em] text-white">
+            Who
+            <b className="bg-[var(--brand-gradient)] bg-clip-text text-transparent">
+              Are
+            </b>
+            We
+          </span>
+          {tagline && (
+            <span className="text-[8px] font-medium text-slate-300">
+              {WHOAREWE_BRAND.tagline}
+            </span>
+          )}
+        </span>
+      )}
     </span>
   );
 }
